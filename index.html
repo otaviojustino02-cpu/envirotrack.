@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b1220" />
+  <title>EnviroTrack | Monitoramento ambiental</title>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b1220; --panel: #111c2e; --panel2: #152238; --line: #26364e;
+      --text: #edf4ff; --muted: #91a2ba; --cyan: #35c6d8; --blue: #6b8cff;
+      --green: #39d98a; --yellow: #f4c95d; --red: #ff6b78; --shadow: 0 18px 45px #0003;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: radial-gradient(circle at 10% 0%, #172c49 0, transparent 35%), var(--bg); color: var(--text); font: 15px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif; }
+    button, input, select { font: inherit; }
+    .shell { width: min(1440px, calc(100% - 36px)); margin: 0 auto; padding: 28px 0 40px; }
+    header { display:flex; align-items:center; justify-content:space-between; gap:18px; margin-bottom:28px; }
+    .brand { display:flex; align-items:center; gap:13px; }
+    .logo { width:44px; height:44px; display:grid; place-items:center; border-radius:14px; background:linear-gradient(135deg,var(--cyan),var(--blue)); color:#071322; font-size:22px; font-weight:900; box-shadow:0 8px 25px #35c6d833; }
+    h1 { font-size: clamp(21px, 3vw, 28px); margin:0; letter-spacing:-.7px; }
+    .sub { color:var(--muted); font-size:13px; margin-top:2px; }
+    .header-right { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+    .pill { display:inline-flex; align-items:center; gap:8px; border:1px solid var(--line); background:#101b2b; border-radius:999px; padding:8px 12px; color:var(--muted); font-size:12px; }
+    .dot { width:8px; height:8px; border-radius:50%; background:var(--yellow); box-shadow:0 0 0 4px #f4c95d18; }
+    .dot.online { background:var(--green); box-shadow:0 0 0 4px #39d98a18; }
+    .dot.offline { background:var(--red); box-shadow:0 0 0 4px #ff6b7818; }
+    .grid { display:grid; grid-template-columns:repeat(12,1fr); gap:16px; }
+    .card { background:linear-gradient(180deg,#142238,#101a2b); border:1px solid var(--line); border-radius:18px; padding:20px; box-shadow:var(--shadow); min-width:0; }
+    .metric { grid-column:span 3; min-height:166px; position:relative; overflow:hidden; }
+    .metric:after { content:""; position:absolute; width:130px; height:130px; border-radius:50%; right:-48px; bottom:-58px; background:var(--glow,#35c6d8); opacity:.09; filter:blur(2px); }
+    .metric-top { display:flex; justify-content:space-between; align-items:center; color:var(--muted); font-size:13px; }
+    .metric-icon { width:34px; height:34px; display:grid; place-items:center; border-radius:11px; background:#ffffff0b; font-size:18px; }
+    .value { font-size:clamp(32px,4vw,43px); font-weight:750; letter-spacing:-1.8px; margin:15px 0 2px; }
+    .unit { font-size:17px; color:var(--muted); font-weight:500; letter-spacing:0; }
+    .metric-foot { color:var(--muted); font-size:12px; }
+    .state { display:flex; align-items:center; gap:9px; margin-top:18px; font-size:20px; font-weight:700; }
+    .wide { grid-column:span 8; }
+    .side { grid-column:span 4; }
+    .card-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:18px; }
+    h2 { margin:0; font-size:16px; letter-spacing:-.2px; }
+    .hint { color:var(--muted); font-size:12px; margin-top:4px; }
+    .actions { display:flex; gap:8px; flex-wrap:wrap; }
+    button { border:1px solid var(--line); background:#1a2a42; color:var(--text); border-radius:10px; padding:9px 12px; cursor:pointer; transition:.18s ease; font-size:12px; font-weight:650; }
+    button:hover { border-color:#4a6b91; background:#213651; transform:translateY(-1px); }
+    button.primary { background:linear-gradient(135deg,#2cb8c9,#527cf0); color:#061321; border:0; }
+    button.danger { color:#ff9aa3; }
+    .chart-wrap { height:310px; position:relative; }
+    .legend { display:flex; gap:16px; color:var(--muted); font-size:12px; }
+    .legend span { display:flex; align-items:center; gap:7px; }
+    .legend i { width:8px; height:8px; border-radius:50%; display:inline-block; }
+    .config-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+    .field { display:flex; flex-direction:column; gap:6px; }
+    .field.full { grid-column:1/-1; }
+    label { color:var(--muted); font-size:12px; font-weight:600; }
+    input { width:100%; min-width:0; border:1px solid var(--line); background:#0b1525; color:var(--text); padding:10px 11px; border-radius:10px; outline:none; }
+    input:focus { border-color:var(--cyan); box-shadow:0 0 0 3px #35c6d81a; }
+    .config-actions { display:flex; gap:9px; margin-top:15px; flex-wrap:wrap; }
+    .limits { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+    .limit-box { background:#0d1828; border:1px solid var(--line); border-radius:12px; padding:12px; }
+    .limit-title { color:var(--muted); font-size:12px; margin-bottom:9px; }
+    .limit-row { display:flex; gap:8px; align-items:center; }
+    .limit-row input { padding:8px; }
+    .limit-row span { color:var(--muted); font-size:11px; white-space:nowrap; }
+    .alert { margin-top:13px; padding:11px 12px; border-radius:11px; border:1px solid #39d98a44; background:#39d98a0d; color:#8de8ba; font-size:12px; }
+    .alert.warn { border-color:#f4c95d55; background:#f4c95d0d; color:#f7d985; }
+    .alert.bad { border-color:#ff6b7855; background:#ff6b780d; color:#ff9da6; }
+    .last-update { color:var(--text); font-weight:650; margin-top:14px; font-size:14px; }
+    .footer { display:flex; justify-content:space-between; gap:12px; color:var(--muted); font-size:11px; margin-top:18px; flex-wrap:wrap; }
+    .toast { position:fixed; bottom:20px; right:20px; max-width:min(400px,calc(100% - 40px)); background:#1c3049; color:var(--text); border:1px solid #3b5677; border-radius:12px; padding:12px 15px; box-shadow:var(--shadow); opacity:0; transform:translateY(10px); pointer-events:none; transition:.25s; z-index:5; }
+    .toast.show { opacity:1; transform:translateY(0); }
+    .empty-note { color:var(--muted); font-size:12px; text-align:center; margin-top:8px; }
+    @media(max-width:980px) { .metric { grid-column:span 6; } .wide { grid-column:span 12; } .side { grid-column:span 12; } }
+    @media(max-width:600px) {
+      .shell { width:calc(100% - 22px); padding-top:18px; }
+      header { align-items:flex-start; flex-direction:column; margin-bottom:18px; }
+      .header-right { width:100%; }
+      .metric { grid-column:span 6; padding:15px; min-height:148px; }
+      .value { font-size:31px; }
+      .card { padding:15px; border-radius:15px; }
+      .config-grid,.limits { grid-template-columns:1fr; }
+      .chart-wrap { height:260px; }
+      .card-head { flex-direction:column; }
+      .actions { width:100%; }
+      .actions button { flex:1; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <div class="brand">
+        <div class="logo">⌁</div>
+        <div><h1>EnviroTrack</h1><div class="sub">Monitoramento ambiental · ESP32 + DHT11</div></div>
+      </div>
+      <div class="header-right">
+        <div class="pill"><span class="dot" id="statusDot"></span><span id="connectionLabel">Desconectado</span></div>
+        <div class="pill" id="brokerLabel">Broker não configurado</div>
+      </div>
+    </header>
+
+    <section class="grid">
+      <article class="card metric" style="--glow:#35c6d8">
+        <div class="metric-top"><span>Temperatura atual</span><span class="metric-icon">🌡️</span></div>
+        <div class="value" id="temperature">--<span class="unit"> °C</span></div>
+        <div class="metric-foot" id="temperatureState">Aguardando leitura do sensor</div>
+      </article>
+      <article class="card metric" style="--glow:#6b8cff">
+        <div class="metric-top"><span>Umidade relativa</span><span class="metric-icon">💧</span></div>
+        <div class="value" id="humidity">--<span class="unit"> %</span></div>
+        <div class="metric-foot" id="humidityState">Aguardando leitura do sensor</div>
+      </article>
+      <article class="card metric" style="--glow:#39d98a">
+        <div class="metric-top"><span>Conexão MQTT</span><span class="metric-icon">⌁</span></div>
+        <div class="state" id="connectionState"><span class="dot" id="stateDot"></span><span>Offline</span></div>
+        <div class="metric-foot" id="connectionDetail">Configure o broker para iniciar</div>
+      </article>
+      <article class="card metric" style="--glow:#f4c95d">
+        <div class="metric-top"><span>Última atualização</span><span class="metric-icon">◷</span></div>
+        <div class="value" id="lastTime" style="font-size:27px;letter-spacing:-.8px">--:--:--</div>
+        <div class="metric-foot" id="lastDate">Nenhum dado recebido</div>
+      </article>
+
+      <article class="card wide">
+        <div class="card-head">
+          <div><h2>Histórico em tempo real</h2><div class="hint">Leituras recebidas pelo tópico MQTT configurado</div></div>
+          <div>
+            <div class="legend"><span><i style="background:#35c6d8"></i>Temperatura (°C)</span><span><i style="background:#9a8cff"></i>Umidade (%)</span></div>
+            <div class="actions" style="margin-top:10px"><button id="exportBtn">Exportar CSV</button><button class="danger" id="clearBtn">Limpar histórico</button></div>
+          </div>
+        </div>
+        <div class="chart-wrap"><canvas id="historyChart"></canvas></div>
+        <div class="empty-note" id="chartNote">O gráfico será preenchido assim que chegarem as primeiras mensagens MQTT.</div>
+      </article>
+
+      <aside class="card side">
+        <div class="card-head"><div><h2>Faixas de conforto e alerta</h2><div class="hint">Ajuste os limites para seu ambiente</div></div></div>
+        <div class="limits">
+          <div class="limit-box">
+            <div class="limit-title">Temperatura (°C)</div>
+            <div class="limit-row"><span>Mín.</span><input type="number" id="tempMin" value="18" step="0.5"></div>
+            <div class="limit-row" style="margin-top:7px"><span>Máx.</span><input type="number" id="tempMax" value="30" step="0.5"></div>
+          </div>
+          <div class="limit-box">
+            <div class="limit-title">Umidade (%)</div>
+            <div class="limit-row"><span>Mín.</span><input type="number" id="humMin" value="40" step="1"></div>
+            <div class="limit-row" style="margin-top:7px"><span>Máx.</span><input type="number" id="humMax" value="70" step="1"></div>
+          </div>
+        </div>
+        <div class="config-actions"><button class="primary" id="saveLimitsBtn">Salvar limites</button></div>
+        <div class="alert" id="comfortAlert">Aguardando dados para avaliar as condições.</div>
+        <div class="last-update">Estado do ambiente</div>
+        <div class="hint">Os alertas são calculados no navegador, com base nos limites acima.</div>
+      </aside>
+
+      <article class="card" style="grid-column:span 12">
+        <div class="card-head"><div><h2>Configuração da conexão</h2><div class="hint">Conecte o painel a um broker MQTT acessível pela internet via WebSockets (WS/WSS).</div></div></div>
+        <div class="config-grid">
+          <div class="field full"><label for="brokerUrl">URL / host do broker (ex.: wss://broker.seudominio.com/mqtt)</label><input id="brokerUrl" placeholder="wss://broker.hivemq.com:8884/mqtt" autocomplete="url"></div>
+          <div class="field"><label for="brokerPort">Porta (informativa, se incluída na URL)</label><input id="brokerPort" placeholder="8884" inputmode="numeric"></div>
+          <div class="field"><label for="topic">Tópico de leitura</label><input id="topic" placeholder="esp32/dht11/dados"></div>
+          <div class="field"><label for="clientId">ID do cliente</label><input id="clientId" placeholder="envirotrack-web-001"></div>
+          <div class="field"><label for="username">Usuário (opcional)</label><input id="username" autocomplete="username" placeholder="Usuário MQTT"></div>
+          <div class="field"><label for="password">Senha (opcional)</label><input id="password" type="password" autocomplete="current-password" placeholder="Senha MQTT"></div>
+        </div>
+        <div class="config-actions">
+          <button class="primary" id="connectBtn">Conectar e salvar</button>
+          <button id="disconnectBtn">Desconectar</button>
+          <button id="demoBtn">Testar com dados simulados</button>
+        </div>
+        <div class="hint" style="margin-top:12px">As configurações ficam salvas no localStorage deste navegador. Para uso remoto, o ESP32 e o navegador devem alcançar o mesmo broker público ou hospedado na nuvem. Prefira WSS, autenticação e ACL por tópico.</div>
+      </article>
+    </section>
+    <div class="footer"><span>EnviroTrack · Painel local no navegador</span><span>Dados do sensor dependem da conectividade e da publicação MQTT.</span></div>
+  </main>
+  <div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const HISTORY_LIMIT = 300;
+  const CONFIG_KEY = 'envirotrack.mqtt.config.v1';
+  const LIMITS_KEY = 'envirotrack.limits.v1';
+  let client = null, demoTimer = null, history = [], lastReading = null;
+  let chart;
+
+  const defaults = { url: 'wss://broker.hivemq.com:8884/mqtt', port: '8884', topic: 'JTSistem/esp32/dht11/dados', clientId: 'envirotrack-' + Math.random().toString(16).slice(2, 10), username: '', password: '' };
+  function toast(message) {
+    $('toast').textContent = message; $('toast').classList.add('show');
+    clearTimeout(toast.timer); toast.timer = setTimeout(() => $('toast').classList.remove('show'), 3200);
+  }
+  function setStatus(status, detail='') {
+    const online = status === 'online', connecting = status === 'connecting';
+    $('statusDot').className = 'dot ' + (online ? 'online' : connecting ? '' : 'offline');
+    $('stateDot').className = 'dot ' + (online ? 'online' : connecting ? '' : 'offline');
+    $('connectionLabel').textContent = online ? 'Online' : connecting ? 'Conectando' : 'Offline';
+    $('connectionState').lastElementChild.textContent = online ? 'Online' : connecting ? 'Conectando' : 'Offline';
+    $('connectionDetail').textContent = detail || (online ? 'Recebendo dados do broker' : 'Sem conexão ativa');
+  }
+  function loadConfig() {
+    let c = {}; try { c = JSON.parse(localStorage.getItem(CONFIG_KEY) || '{}'); } catch {}
+    const v = {...defaults, ...c};
+    $('brokerUrl').value=v.url; $('brokerPort').value=v.port; $('topic').value=v.topic;
+    $('clientId').value=v.clientId; $('username').value=v.username; $('password').value=v.password;
+  }
+  function readConfig() {
+    return { url:$('brokerUrl').value.trim(), port:$('brokerPort').value.trim(), topic:$('topic').value.trim(),
+      clientId:$('clientId').value.trim(), username:$('username').value, password:$('password').value };
+  }
+  function saveConfig() { const c=readConfig(); localStorage.setItem(CONFIG_KEY, JSON.stringify(c)); return c; }
+  function loadLimits() {
+    try {
+      const l=JSON.parse(localStorage.getItem(LIMITS_KEY)||'{}');
+      for (const k of ['tempMin','tempMax','humMin','humMax']) if (Number.isFinite(l[k])) $(k).value=l[k];
+    } catch {}
+  }
+  function saveLimits() {
+    const l={tempMin:+$('tempMin').value,tempMax:+$('tempMax').value,humMin:+$('humMin').value,humMax:+$('humMax').value};
+    if (Object.values(l).some(v=>!Number.isFinite(v)) || l.tempMin>=l.tempMax || l.humMin>=l.humMax || l.humMin<0 || l.humMax>100) {
+      toast('Verifique os limites: mínimo deve ser menor que máximo; umidade entre 0 e 100%.'); return;
+    }
+    localStorage.setItem(LIMITS_KEY,JSON.stringify(l)); if(lastReading) renderReading(lastReading); toast('Limites salvos.');
+  }
+  function initChart() {
+    const ctx=$('historyChart').getContext('2d');
+    chart=new Chart(ctx,{type:'line',data:{labels:[],datasets:[
+      {label:'Temperatura (°C)',data:[],borderColor:'#35c6d8',backgroundColor:'#35c6d81c',borderWidth:2,tension:.32,pointRadius:1.5,pointHoverRadius:5,yAxisID:'y'},
+      {label:'Umidade (%)',data:[],borderColor:'#9a8cff',backgroundColor:'#9a8cff1c',borderWidth:2,tension:.32,pointRadius:1.5,pointHoverRadius:5,yAxisID:'y1'}
+    ]},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
+      plugins:{legend:{display:false},tooltip:{backgroundColor:'#0b1525',borderColor:'#344963',borderWidth:1,titleColor:'#edf4ff',bodyColor:'#c6d4e8',padding:12}},
+      scales:{x:{ticks:{color:'#8194ad',maxTicksLimit:8},grid:{color:'#26364e55'}},
+        y:{position:'left',ticks:{color:'#35c6d8'},grid:{color:'#26364e55'},title:{display:true,text:'°C',color:'#35c6d8'}},
+        y1:{position:'right',min:0,max:100,ticks:{color:'#9a8cff'},grid:{drawOnChartArea:false},title:{display:true,text:'%',color:'#9a8cff'}}}}});
+  }
+  function normalizePayload(raw) {
+    // Aceita JSON: {"temperature":25.4,"humidity":60}, {"temp":25.4,"hum":60}
+    // e também chaves em português: {"temperatura":25.4,"umidade":60}.
+    let d; try { d=JSON.parse(raw); } catch { throw new Error('Payload não é um JSON válido.'); }
+    const pick=(...keys)=>{ for(const k of keys) if(d[k]!==undefined) return Number(d[k]); return NaN; };
+    const temperature=pick('temperature','temp','temperatura','t');
+    const humidity=pick('humidity','hum','umidade','h');
+    if(!Number.isFinite(temperature)||!Number.isFinite(humidity)) throw new Error('JSON sem campos de temperatura e umidade reconhecidos.');
+    if(temperature < -40 || temperature > 80 || humidity < 0 || humidity > 100) throw new Error('Valores fora da faixa esperada para DHT11.');
+    return {temperature,humidity};
+  }
+  function addReading(reading) {
+    const item={...reading,time:new Date()};
+    history.push(item); if(history.length>HISTORY_LIMIT) history.shift();
+    lastReading=item; renderReading(item); updateChart(); $('chartNote').style.display='none';
+  }
+  function renderReading(r) {
+    $('temperature').innerHTML=`${r.temperature.toFixed(1)}<span class="unit"> °C</span>`;
+    $('humidity').innerHTML=`${r.humidity.toFixed(1)}<span class="unit"> %</span>`;
+    $('lastTime').textContent=r.time.toLocaleTimeString('pt-BR');
+    $('lastDate').textContent=r.time.toLocaleDateString('pt-BR');
+    const l={tempMin:+$('tempMin').value,tempMax:+$('tempMax').value,humMin:+$('humMin').value,humMax:+$('humMax').value};
+    const tempOk=r.temperature>=l.tempMin&&r.temperature<=l.tempMax, humOk=r.humidity>=l.humMin&&r.humidity<=l.humMax;
+    $('temperatureState').textContent=tempOk?'Dentro da faixa configurada':r.temperature<l.tempMin?'Abaixo do limite mínimo':'Acima do limite máximo';
+    $('humidityState').textContent=humOk?'Dentro da faixa configurada':r.humidity<l.humMin?'Abaixo do limite mínimo':'Acima do limite máximo';
+    const a=$('comfortAlert');
+    if(tempOk&&humOk){a.className='alert';a.textContent='Condições dentro das faixas configuradas.';}
+    else {a.className='alert '+(r.temperature>l.tempMax||r.humidity>l.humMax?'bad':'warn');
+      a.textContent='Atenção: '+[!tempOk?'temperatura fora da faixa':'',!humOk?'umidade fora da faixa':''].filter(Boolean).join(' e ')+'.';}
+  }
+  function updateChart() {
+    chart.data.labels=history.map(x=>x.time.toLocaleTimeString('pt-BR'));
+    chart.data.datasets[0].data=history.map(x=>x.temperature);
+    chart.data.datasets[1].data=history.map(x=>x.humidity);
+    chart.update('none');
+  }
+  function disconnect(show=true) {
+    if(demoTimer){clearInterval(demoTimer);demoTimer=null;}
+    if(client){try{client.end(true);}catch{} client=null;}
+    setStatus('offline','Conexão encerrada'); if(show) toast('Desconectado.');
+  }
+  function connect() {
+    if(typeof mqtt==='undefined'){toast('Biblioteca MQTT não carregou. Verifique sua conexão com a internet.');return;}
+    const c=saveConfig();
+    if(!c.url||!c.topic||!c.clientId){toast('Preencha URL, tópico e ID do cliente.');return;}
+    if(!/^wss?:\/\//i.test(c.url)){toast('Use uma URL WebSocket: ws:// ou wss://');return;}
+    disconnect(false); $('brokerLabel').textContent=c.url;
+    setStatus('connecting','Abrindo sessão WebSocket MQTT…');
+    const options={clientId:c.clientId,clean:true,connectTimeout:10000,reconnectPeriod:3000,keepalive:30};
+    if(c.username) options.username=c.username; if(c.password) options.password=c.password;
+    try {
+      client=mqtt.connect(c.url,options);
+      client.on('connect',()=>{setStatus('online','Inscrito em '+c.topic);client.subscribe(c.topic,{qos:0},err=>{if(err)toast('Falha ao assinar tópico: '+err.message);else toast('Conectado. Aguardando mensagens.');});});
+      client.on('reconnect',()=>setStatus('connecting','Tentando reconectar…'));
+      client.on('offline',()=>setStatus('offline','Broker indisponível; tentando reconectar'));
+      client.on('close',()=>setStatus('offline','Conexão fechada'));
+      client.on('error',err=>{setStatus('offline','Erro MQTT: '+err.message);});
+      client.on('message',(topic,payload)=>{try{const r=normalizePayload(payload.toString());addReading(r);}catch(e){console.warn(e);toast(e.message);}});
+    } catch(e) { setStatus('offline',e.message); toast('Não foi possível iniciar MQTT: '+e.message); }
+  }
+  function exportCSV() {
+    if(!history.length){toast('Não há leituras para exportar.');return;}
+    const rows=[['data_hora','temperatura_c','umidade_percentual'],...history.map(r=>[r.time.toISOString(),r.temperature,r.humidity])];
+    const csv='\uFEFF'+rows.map(row=>row.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(';')).join('\r\n');
+    const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'}));
+    const a=document.createElement('a');a.href=url;a.download='envirotrack-historico.csv';a.click();URL.revokeObjectURL(url);
+  }
+  $('connectBtn').addEventListener('click',connect);
+  $('disconnectBtn').addEventListener('click',()=>disconnect());
+  $('saveLimitsBtn').addEventListener('click',saveLimits);
+  $('exportBtn').addEventListener('click',exportCSV);
+  $('clearBtn').addEventListener('click',()=>{history=[];updateChart();$('chartNote').style.display='block';toast('Histórico limpo.');});
+  $('demoBtn').addEventListener('click',()=>{
+    disconnect(false);setStatus('online','Modo demonstração — dados simulados');$('brokerLabel').textContent='Simulação local';
+    let t=24.5,h=55;
+    demoTimer=setInterval(()=>{t+=(Math.random()-.5)*.8;h+=(Math.random()-.5)*3;t=Math.max(18,Math.min(32,t));h=Math.max(35,Math.min(75,h));addReading({temperature:+t.toFixed(1),humidity:+h.toFixed(1)});},1800);
+    toast('Simulação iniciada. Para dados reais, configure o broker MQTT.');
+  });
+  loadConfig();loadLimits();initChart();setStatus('offline','Configure o broker para iniciar');
+})();
+</script>
+</body>
+</html>
